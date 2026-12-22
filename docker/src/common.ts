@@ -11,6 +11,11 @@ export function errorMessage(error: unknown): string {
   return error.message + cause;
 }
 
+/** Picks the advice that fits the place where the server runs. Kubernetes sets this variable in every pod. */
+export function hint(compose: string, kubernetes: string): string {
+  return process.env.KUBERNETES_SERVICE_HOST ? kubernetes : compose;
+}
+
 /** Returns a function that runs at most `max` jobs at the same time. */
 export function createLimiter(max: number) {
   let active = 0;

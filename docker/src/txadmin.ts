@@ -1,8 +1,9 @@
-/** Files that connect .env with the game server and txAdmin. */
+/** Files that connect the settings with the game server and txAdmin. */
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import { errorMessage, SetupError } from "./common.ts";
 import type { Settings } from "./settings.ts";
 
 interface TxAdminConfig {
@@ -11,14 +12,23 @@ interface TxAdminConfig {
   server?: { autoStart?: boolean; [key: string]: unknown };
 }
 
+function readExtraConfig(file: string): string {
+  try {
+    return readFileSync(file, "utf8").replaceAll("\r\n", "\n").trim();
+  } catch (error) {
+    throw new SetupError(`EXTRA_CFG cannot be read: ${errorMessage(error)}`);
+  }
+}
+
 export function writeDockerCfg(folder: string, settings: Settings): void {
   const lines = [
-    "# Written from .env on every start. Changes here are lost.",
+    "# Written on every start. Changes here are lost.",
     `endpoint_add_tcp "0.0.0.0:${settings.gamePort}"`,
     `endpoint_add_udp "0.0.0.0:${settings.gamePort}"`,
   ];
   if (settings.licenseKey) lines.push(`sv_licenseKey "${settings.licenseKey}"`);
   if (settings.mysql.password) lines.push(`set mysql_connection_string "${settings.mysqlUrl}"`);
+  if (settings.extraConfig) lines.push(readExtraConfig(settings.extraConfig));
   const target = path.join(folder, "docker.cfg");
   writeFileSync(target, `${lines.join("\n")}\n`);
   chmodSync(target, 0o600);
@@ -43,7 +53,7 @@ export function configure(txData: string, folder: string, settings: Settings): v
     for (const name of ["data", "logs"]) mkdirSync(path.join(profile, name), { recursive: true });
     config = {
       version: 2,
-      general: { serverName: settings.instance },
+      general: { serverName: settings.serverName },
       server: { dataPath: folder, cfgPath: "server.cfg" },
     };
   }
