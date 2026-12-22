@@ -1,15 +1,22 @@
-# Secrets / local config
+# Secrets and local settings
 .env
-.env.local
+.env.*
+!.env.example
+docker-compose.override.yml
 
-# FiveM server runtime junk (kept in Docker volumes, but ignore if it leaks to host)
-server-data/cache/
-server-data/txData/
-server-data/.fxserver/
+# Created at runtime: servers, configs with the license key, backups with database dumps.
+# Only your own resources in server-data/resources belong in git.
+server-data/*
+!server-data/resources/
+
+# Dependencies and logs, also inside your own resources
+node_modules/
 *.log
-logs/
 
-# OS / editor
+# OS and editors
 .DS_Store
+Thumbs.db
 .idea/
 .vscode/
+/docs
+/docker/test

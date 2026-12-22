@@ -1,43 +1,58 @@
-# Which database (if any) Compose starts is chosen by COMPOSE_PROFILES in .env:
-#   COMPOSE_PROFILES=postgres  → bundled PostgreSQL          (default)
-#   COMPOSE_PROFILES=mariadb   → bundled MariaDB             (FiveM/oxmysql standard)
-#   COMPOSE_PROFILES=          → no bundled DB; point *_HOST below at an EXISTING DB
-#
-# The fxserver has NO profile, so it ALWAYS runs. It deliberately does not
-# `depends_on` the database: per the Compose Spec an unprofiled service cannot
-# auto-activate a *profiled* dependency, so a hard depends_on would either fail
-# or force a DB on — breaking the "DB is optional" requirement. txAdmin boots
-# first anyway (the game server is started later), so the DB has time to come up;
-# both DB services expose a healthcheck for tooling that wants to wait.
+# All settings come from .env (copy .env.example). Start with: docker compose up -d --build
 services:
-  # ── PostgreSQL ────────────────────────────────────────────────────────────
-  # Used by YOUR resources via the connection string injected into fxserver.
-  # NOT used by txAdmin itself (txAdmin's recipe deployer speaks MySQL/MariaDB).
-  postgres:
-    image: postgres:${POSTGRES_VERSION:-18-alpine}
-    profiles: ["postgres"]
+  # Game server with txAdmin (http://localhost:40120).
+  # GAME_EDITION and FRAMEWORK decide what it runs, see README.
+  fxserver:
+    image: fivem-docker/fxserver:${GAME_EDITION:-legacy}
+    platform: linux/amd64 # Cfx.re only ships x86_64 builds
+    build:
+      context: ./docker
+      args:
+        GAME_EDITION: ${GAME_EDITION:-legacy}
+        FXSERVER_BUILD: ${FXSERVER_BUILD:-recommended}
     restart: unless-stopped
+    init: true
+    stdin_open: true
+    tty: true
+    stop_grace_period: 30s
+    security_opt:
+      # Docker's default profile plus io_uring, which GTA V Enhanced needs to start.
+      - seccomp:./docker/seccomp.json
+    # Waits for whichever bundled database COMPOSE_PROFILES starts, if any.
+    depends_on:
+      mariadb:
+        condition: service_healthy
+        required: false
+      postgres:
+        condition: service_healthy
+        required: false
+    ports:
+      # The same port inside and outside, because the public server list asks for the inside one.
+      - "${GAME_PORT:-30120}:${GAME_PORT:-30120}/tcp"
+      - "${GAME_PORT:-30120}:${GAME_PORT:-30120}/udp"
+      - "${TXADMIN_PORT:-40120}:40120/tcp"
+    volumes:
+      # z: access on hosts with SELinux (Fedora, RHEL). No effect elsewhere.
+      - ./server-data:/server-data:z
+      - txadmin_data:/txData
+      - fxserver_cache:/cache
     environment:
+      GAME_EDITION: ${GAME_EDITION:-legacy}
+      FRAMEWORK: ${FRAMEWORK:-none}
+      CFX_LICENSE_KEY: ${CFX_LICENSE_KEY:-}
+      GAME_PORT: ${GAME_PORT:-30120}
+      PUID: ${PUID:-}
+      PGID: ${PGID:-}
+      MYSQL_HOST: ${MYSQL_HOST:-mariadb}
+      MYSQL_USER: ${MYSQL_USER:-fivem}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-}
+      MYSQL_DB: ${MYSQL_DB:-fivem}
+      POSTGRES_HOST: ${POSTGRES_HOST:-postgres}
       POSTGRES_USER: ${POSTGRES_USER:-fivem}
-      # Empty default (not a :? guard) so a mariadb-only / external-DB user isn't
-      # blocked by a password for a service they don't run; the postgres image
-      # itself refuses to start with an empty password, so it still fails loudly.
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       POSTGRES_DB: ${POSTGRES_DB:-fivem}
-    ports:
-      - "${POSTGRES_PORT:-5432}:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-fivem} -d ${POSTGRES_DB:-fivem}"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
 
-  # ── MariaDB ───────────────────────────────────────────────────────────────
-  # The database most off-the-shelf FiveM resources expect (oxmysql, ESX, QBox…).
-  # MariaDB defaults to mysql_native_password, so it works with the oxmysql Node
-  # driver out of the box (unlike MySQL 8's default caching_sha2_password).
+  # Required by Qbox and ESX, unless MYSQL_HOST points to your own server.
   mariadb:
     image: mariadb:${MARIADB_VERSION:-11.8}
     profiles: ["mariadb"]
@@ -45,73 +60,52 @@ services:
     environment:
       MARIADB_DATABASE: ${MYSQL_DB:-fivem}
       MARIADB_USER: ${MYSQL_USER:-fivem}
-      # Empty defaults (not :? guards) so a postgres-only / external-DB user isn't
-      # blocked by passwords for a service they don't run; the mariadb image
-      # itself refuses to start without a root password, so it still fails loudly.
       MARIADB_PASSWORD: ${MYSQL_PASSWORD:-}
       MARIADB_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-}
     ports:
-      - "${MYSQL_PORT:-3306}:3306"
+      - "${DB_BIND_ADDRESS:-127.0.0.1}:${MYSQL_PORT:-3306}:3306"
     volumes:
       - mariadb_data:/var/lib/mysql
+    configs:
+      - source: mariadb_grants
+        target: /docker-entrypoint-initdb.d/grants.sql
     healthcheck:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
-      interval: 10s
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
+      start_period: 60s
 
-  # ── FiveM server (txAdmin-managed) ────────────────────────────────────────
-  # Boots into txAdmin by default (run.sh with no +exec). Manage / start / stop
-  # the actual game server from the txAdmin web panel at http://localhost:40120.
-  fxserver:
-    # FiveM's Linux server artifacts are x86_64-only — pin the container to amd64.
-    platform: linux/amd64
-    build:
-      context: .
-      dockerfile: docker/fxserver.Dockerfile
-      args:
-        # Base image is configurable; the FiveM artifacts bundle their own libc,
-        # so the host distro is non-critical. See .env.
-        BASE_IMAGE: ${BASE_IMAGE:-debian:bookworm-slim}
-        # Build id from the FiveM Linux artifacts server (see .env / changelog API).
-        FXSERVER_VERSION: ${FXSERVER_VERSION:?Set FXSERVER_VERSION in .env (FiveM Linux artifacts build id)}
+  # Only for your own resources. Neither txAdmin nor the frameworks use PostgreSQL.
+  postgres:
+    image: postgres:${POSTGRES_VERSION:-18-alpine}
+    profiles: ["postgres"]
     restart: unless-stopped
-    stdin_open: true
-    tty: true
-    security_opt:
-      # Harmless for the current (musl-loader) FiveM artifacts; kept for older,
-      # genuinely proot/ptrace-based builds.
-      - seccomp:unconfined
-    ports:
-      - "${GAME_PORT:-30120}:30120/tcp"   # game server
-      - "${GAME_PORT:-30120}:30120/udp"   # game server
-      - "${TXADMIN_PORT:-40120}:40120/tcp" # txAdmin web panel (http://localhost:40120)
-    volumes:
-      # Your server lives here on the host: server.cfg + resources/.
-      # Writable so txAdmin can manage server.cfg.
-      - ./server-data:/server-data
-      # Keep the (large, regenerated) server cache out of the host bind mount.
-      - fxserver_cache:/server-data/cache
-      # txAdmin's own data (admins, settings, cfx key, recipes) — persisted.
-      - txadmin_data:/opt/cfx-server/txData
     environment:
-      # txAdmin web port (v8 env config; replaces the deprecated txAdminPort ConVar).
-      TXHOST_TXA_PORT: 40120
-      # Connection strings for YOUR resources. Built from the *_HOST / credential
-      # vars in .env (service name by default, or your external DB host). Use
-      # whichever matches your stack — both are harmless if unused.
-      #   Postgres → DATABASE_URL              (e.g. node-postgres `pg`)
-      #   MySQL    → MYSQL_CONNECTION_STRING   (oxmysql also reads a server.cfg convar)
-      DATABASE_URL: postgresql://${POSTGRES_USER:-fivem}:${POSTGRES_PASSWORD:-}@${POSTGRES_HOST:-postgres}:5432/${POSTGRES_DB:-fivem}
-      MYSQL_CONNECTION_STRING: mysql://${MYSQL_USER:-fivem}:${MYSQL_PASSWORD:-}@${MYSQL_HOST:-mariadb}:3306/${MYSQL_DB:-fivem}?charset=utf8mb4
-      SERVER_PASSWORD: ${SERVER_PASSWORD:-}
+      POSTGRES_USER: ${POSTGRES_USER:-fivem}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      POSTGRES_DB: ${POSTGRES_DB:-fivem}
+    ports:
+      - "${DB_BIND_ADDRESS:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      # Postgres 18 and newer expect the mount here, not at /var/lib/postgresql/data.
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-fivem} -d ${POSTGRES_DB:-fivem}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+configs:
+  # Runs once, when the MariaDB volume is created. Lets the normal user create one database per
+  # framework (fivem_qbox, fivem_esx) without giving the game server root access.
+  mariadb_grants:
+    content: |
+      GRANT ALL PRIVILEGES ON `${MYSQL_DB:-fivem}\_%`.* TO '${MYSQL_USER:-fivem}'@'%';
 
 volumes:
-  postgres_data:
-    driver: local
   mariadb_data:
-    driver: local
-  fxserver_cache:
-    driver: local
+  postgres_data:
   txadmin_data:
-    driver: local
+  fxserver_cache:
