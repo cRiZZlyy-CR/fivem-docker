@@ -1,216 +1,207 @@
 # fivem-docker
 
-Dockerized FiveM setup: **FiveM server (txAdmin-managed) + a database**, started entirely via
-`docker compose`. The database is **optional and switchable** (PostgreSQL *or* MariaDB, bundled or
-external), so the stack drops into an existing ecosystem without forcing a second DB on you.
+A FiveM server in Docker. You choose the GTA V edition and the framework in `.env`:
 
-## What's inside
+| `GAME_EDITION` | `FRAMEWORK` | What starts |
+| -------------- | ----------- | ----------- |
+| `legacy`       | `qbox`      | GTA V Legacy with the newest [Qbox](https://github.com/Qbox-project/txAdminRecipe) |
+| `legacy`       | `esx`       | GTA V Legacy with the newest [ESX Legacy](https://github.com/esx-framework/esx-recipes) |
+| `legacy`       | `none`      | GTA V Legacy, plain server |
+| `enhanced`     | ignored     | GTA V Enhanced, plain server |
 
-| Service     | Description |
-| ----------- | ----------- |
-| `fxserver`  | FiveM server from the official Linux artifacts. Boots into **txAdmin** by default — the game server is managed/started through the txAdmin web panel. Always runs. |
-| `postgres`  | PostgreSQL 18 (Alpine). Optional — started only with the `postgres` profile. |
-| `mariadb`   | MariaDB 11.8 LTS. Optional — started only with the `mariadb` profile. The DB most off-the-shelf FiveM resources (oxmysql, ESX, QBox…) expect. |
-
-```
-.
-├── docker-compose.yml          # fxserver + optional postgres / mariadb
-├── docker-compose.traefik.yml  # OPT-IN: Traefik reverse proxy + Cloudflare DNS companion
-├── docker/fxserver.Dockerfile  # downloads the FiveM Linux artifacts
-├── .env.example                # configuration (copy to .env)
-└── server-data/                # your server (bind-mounted into the container)
-    ├── server.cfg              # managed by txAdmin
-    └── resources/[local]/      # drop your resources here (e.g. crizzly)
-```
-
-## Choosing a database
-
-The database is selected with **`COMPOSE_PROFILES`** in `.env`. The `fxserver` itself always runs
-and has **no hard dependency** on the DB, so you can also bring your own:
-
-| `COMPOSE_PROFILES` | Result |
-| ------------------ | ------ |
-| `postgres` *(default)* | Start the bundled **PostgreSQL 18**. |
-| `mariadb`              | Start the bundled **MariaDB 11.8 LTS** instead (FiveM/oxmysql standard). |
-| *(empty)*             | Start **no** bundled DB — point `POSTGRES_HOST` / `MYSQL_HOST` at your existing database. |
-
-> **Using an existing DB in your ecosystem?** Set `COMPOSE_PROFILES=` (empty), put your DB's
-> hostname/IP in `POSTGRES_HOST` or `MYSQL_HOST` (plus credentials), and that's it — no duplicate
-> database container is created. The fxserver gets `DATABASE_URL` / `MYSQL_CONNECTION_STRING` built
-> from those values.
+txAdmin is included and already points to the server. MariaDB and PostgreSQL are optional.
 
 ## Quick start
 
+You need Docker with Compose v2.24.4 or newer on an x86_64 machine (Linux, or Windows with Docker
+Desktop), and a free server key from <https://portal.cfx.re>.
+
 ```bash
-cp .env.example .env            # 1. configure (set passwords, pick the DB via COMPOSE_PROFILES)
-docker compose up -d --build    # 2. build + start everything
+cp .env.example .env            # set GAME_EDITION, FRAMEWORK, CFX_LICENSE_KEY, and the passwords
+docker compose up -d --build
+docker compose logs -f fxserver # shows the installation and the txAdmin PIN
 ```
 
-Then:
+The first start with a framework downloads up to 80 packages, which takes a minute or more. Then
+open <http://localhost:40120>, enter the PIN from the log, create your admin account, and start the server
+once on the dashboard. From then on it starts by itself. It listens on `GAME_PORT` (30120).
 
-1. **Open txAdmin:** <http://localhost:40120>
-2. On first run, create an **admin account**.
-3. Choose the **"Local" / existing server data** deployment method and point it at `/server-data`
-   — txAdmin will detect the `server.cfg`.
-4. Enter your **Cfx.re license key** in txAdmin (from <https://portal.cfx.re>). txAdmin stores it in
-   `txData`, **not** in `server.cfg`.
-5. **Start** the server from txAdmin → it then runs on port **30120** (TCP/UDP).
+To join from the same PC:
 
-> The game server (30120) only runs **after** you start it from txAdmin — that's normal txAdmin
-> behavior. On the next `docker compose up`, txAdmin auto-starts the server thanks to the persistent
-> `txData` volume.
+- Legacy: press F8 in FiveM and enter `connect 127.0.0.1:30120`.
+- Enhanced: there is no F8 console in the main menu. Press Win+R and enter
+  `cfx://connect/127.0.0.1:30120`.
 
-## Configuration (`.env`)
+## Switching
 
-| Variable                | Meaning |
-| ----------------------- | ------- |
-| `COMPOSE_PROFILES`      | Which bundled DB to start: `postgres`, `mariadb`, or empty (external DB). |
-| `FXSERVER_VERSION`      | FiveM Linux artifacts build id. Default = Cfx.re **recommended** build. Look up recommended/latest via the [changelog API](https://changelogs-live.fivem.net/api/changelog/versions/linux/server) or the [folder list](https://runtime.fivem.net/artifacts/fivem/build_proot_linux/master/). |
-| `BASE_IMAGE`            | Base image for the fxserver build (default `debian:bookworm-slim`; `debian:trixie-slim` also works). |
-| `POSTGRES_VERSION`      | PostgreSQL image tag (default `18-alpine`). |
-| `POSTGRES_*`            | Postgres user / password / db / port. |
-| `POSTGRES_HOST`         | DB host the **container** connects to (`postgres` = bundled; or your external host). |
-| `MARIADB_VERSION`       | MariaDB image tag (default `11.8` LTS). |
-| `MYSQL_*`               | MariaDB user / password / root password / db / port. |
-| `MYSQL_HOST`            | DB host the **container** connects to (`mariadb` = bundled; or your external host). |
-| `TXADMIN_PORT`          | Host port for the txAdmin panel (default 40120). |
-| `GAME_PORT`             | Host port for the game server, TCP+UDP (default 30120). |
-| `SERVER_PASSWORD`       | Optional connect password. |
-| `DATABASE_URL`          | Host-side connection string for psql/GUI tools (uses `localhost`). Not read by Compose. |
-| `TXADMIN_HOST` · `ACME_EMAIL` · `CF_*` | Reverse proxy + Cloudflare settings — only used by `docker-compose.traefik.yml`. See [Reverse proxy (Traefik) + Cloudflare](#reverse-proxy-traefik--cloudflare). |
+Change `GAME_EDITION` or `FRAMEWORK` in `.env` and run `docker compose up -d --build`.
+
+Every combination has its own files, database, and txAdmin account, so you can switch back and
+forth without losing anything:
+
+```
+server-data/
+├── resources/[local]/   your own resources, loaded by every server
+├── legacy-qbox/         server.cfg, resources, ...    database fivem_qbox
+├── legacy-esx/                                        database fivem_esx
+├── legacy/
+├── enhanced/
+└── backups/             created by updates
+```
+
+Only `server-data/resources` is tracked by git.
 
 ## Your own resources
 
-Put your resources under `server-data/resources/[local]/<name>/` and enable them with
-`ensure <name>` in `server.cfg`. Changes are visible in the container immediately (bind mount) —
-a resource `restart` via txAdmin or the server console is enough.
+Put them into `server-data/resources/[local]/<name>/`. They start automatically. After a change,
+restart the resource in txAdmin.
 
-### Connecting a resource to the database
+Settings go into `server.cfg` of the server you use, for example `server-data/legacy-qbox/server.cfg`.
+Do not edit `docker.cfg` next to it: it is written from `.env` on every start and contains the
+ports, the license key, and the database connection.
 
-The fxserver container receives two connection strings as env vars (built from your `.env`):
+Resources can also read these environment variables:
 
-- **`DATABASE_URL`** — `postgresql://<user>:<pass>@<POSTGRES_HOST>:5432/<db>`
-- **`MYSQL_CONNECTION_STRING`** — `mysql://<user>:<pass>@<MYSQL_HOST>:3306/<db>?charset=utf8mb4`
+- `MYSQL_CONNECTION_STRING` (the same value as the `mysql_connection_string` convar for oxmysql)
+- `DATABASE_URL` for PostgreSQL
 
-Use whichever matches your stack:
+## Updates
 
-- **PostgreSQL, JS server script:** `process.env.DATABASE_URL` (e.g. with the `pg` npm module).
-- **PostgreSQL, Lua:** set the URL as a ConVar in `server.cfg` (`set database_url "..."`) and read it
-  with `GetConvar('database_url', '')`.
-- **MySQL/MariaDB via [oxmysql](https://github.com/overextended/oxmysql):** oxmysql reads the
-  `mysql_connection_string` **convar**, so set it in `server.cfg` (host = the service name `mariadb`,
-  or your external host):
+### Framework
 
-  ```cfg
-  set mysql_connection_string "mysql://fivem:CHANGE_ME@mariadb:3306/fivem?charset=utf8mb4"
-  ```
+A normal start never changes your files. To get the newest version of all framework packages:
 
-  Keep real credentials out of git — prefer configuring this through txAdmin. If your password
-  contains reserved characters (`; , / ? : @ & = + $ #`), use the key=value form instead:
-  `set mysql_connection_string "host=mariadb;port=3306;user=fivem;password=CHANGE_ME;database=fivem"`.
+```bash
+docker compose run --rm fxserver update
+docker compose restart fxserver
+```
 
-## Reverse proxy (Traefik) + Cloudflare
+The update
 
-Optional, label-driven integration in **`docker-compose.traefik.yml`**. It adds a **Traefik v3**
-reverse proxy and a **Cloudflare DNS companion** (`tiredofit/traefik-cloudflare-companion`) that
-auto-creates DNS records from Traefik's `Host()` labels. The base stack is untouched — this file
-just layers on top and hands the ports to Traefik.
+1. downloads everything the official recipe lists today,
+2. saves the old resources, the `.cfg` files, and a database dump to `server-data/backups`,
+3. replaces the framework folders in `resources`, and lists every package that changed.
 
-> **How FiveM behaves behind a proxy/Cloudflare** (this drives the whole design):
->
-> | Endpoint | Through Traefik | Through Cloudflare |
-> | -------- | --------------- | ------------------ |
-> | **txAdmin panel** (HTTP) | ✅ HTTPS via Traefik (Let's Encrypt) | ✅ orange-cloud proxy OK |
-> | **Game port 30120** (TCP + UDP/ENet) | ⚠️ L4 forward only | ❌ **never** — DNS-only (grey cloud) |
->
-> Cloudflare's proxy/tunnel only carries HTTP/HTTPS, so the **game port must stay direct** (a
-> DNS-only A record to the server's real IP). And because Traefik forwards the game port at L4,
-> **FXServer sees Traefik's container IP for every player** — if you rely on real player IPs (IP
-> bans, rate-limiting, some anticheats), keep the game port published directly (see
-> [Panel-only variant](#panel-only-keep-the-game-port-direct) below).
+**Changes you made inside framework folders are replaced.** Copy them back from the backup, or keep
+your own code in `[local]`. Your `server.cfg`, `[local]`, and folders you added stay as they are.
 
-### Setup
+Your `.cfg` files are kept, and SQL files are not run again, because they are written for an empty
+database. If one of them changed upstream, the update says so. The original files are in `.upstream`
+inside the server folder. A new framework folder only starts after you add its `ensure` line.
 
-1. **Fill in the proxy/Cloudflare block in `.env`** (`TXADMIN_HOST`, `ACME_EMAIL`, `CF_API_TOKEN`,
-   `CF_TARGET_DOMAIN`, `CF_DOMAIN`, `CF_ZONE_ID`). The Cloudflare token is a **scoped API token**
-   with `Zone:Read` + `DNS:Edit` (template *"Edit zone DNS"*) — reused by both Traefik (for the
-   Let's Encrypt DNS-01 challenge) and the companion.
+### Server build
 
-2. **Create the game-port DNS record manually** (the companion only handles HTTP hosts): an
-   **A record set to "DNS only" (grey cloud)** pointing at the server's real IP, e.g.
-   `play.example.com → <server-ip>`. The panel record (`TXADMIN_HOST`) is created automatically as
-   a proxied record.
+`FXSERVER_BUILD=recommended` is looked up when the image is built, and Docker then keeps the result.
+To get a newer build:
 
-3. **Start with both files:**
+```bash
+docker compose build --no-cache fxserver
+docker compose up -d
+```
+
+For a fixed version, set a build number from the
+[official list](https://docs.fivem.net/docs/server-download/). Cfx.re removes old numbers from that
+list. A direct download link keeps working longer.
+
+## GTA V Enhanced
+
+- Enhanced uses its own server program and is still in early access at Cfx.re.
+- Players need the matching game edition. Legacy players cannot join an Enhanced server.
+- `sv_enforceGameBuild` with a Legacy build such as `3258` is rejected. Only `1` is allowed.
+- Existing Legacy resources with 3D models or C# code may have to be converted first.
+
+## Linux servers
+
+- The server runs as the owner of the `server-data` folder, never as root. If root owns the folder,
+  it runs as user 1000. Your own resources must be readable for that user.
+- Docker opens its ports past `ufw`. The game port 30120 and txAdmin on 40120 are therefore public,
+  the databases are not.
+- Everything starts again after a reboot if the Docker service is enabled:
+  `sudo systemctl enable docker`.
+
+## Databases
+
+`COMPOSE_PROFILES` selects the bundled databases: `mariadb`, `postgres`, `mariadb,postgres`, or empty.
+Both are reachable from your own machine only, at `localhost:3306` and `localhost:5432`.
+
+Qbox and ESX need MariaDB or MySQL. To use your own server, leave `COMPOSE_PROFILES` empty and set
+`MYSQL_HOST`, `MYSQL_USER`, and `MYSQL_PASSWORD`. The user must be allowed to use the framework
+database (`fivem_qbox` or `fivem_esx`). If it is not, the log shows the SQL commands to fix that.
+
+If you delete a server folder but keep the database, the next start reinstalls the files and keeps
+your data.
+
+## Traefik and Cloudflare
+
+`docker-compose.traefik.yml` adds HTTPS for txAdmin and creates both DNS records:
+
+| Address        | Cloudflare     | Used for |
+| -------------- | -------------- | -------- |
+| `TXADMIN_HOST` | proxied        | txAdmin at `https://panel.example.com` |
+| `GAME_HOST`    | DNS only       | players: `connect play.example.com` |
+
+1. Fill in the last block of `.env`. The API token comes from the *Edit zone DNS* template.
+2. In Cloudflare, set SSL/TLS to **Full (strict)**.
+3. Start both files:
 
    ```bash
    docker compose -f docker-compose.yml -f docker-compose.traefik.yml up -d --build
    ```
 
-   In Cloudflare, set the panel's SSL/TLS mode to **Full (strict)** — Traefik presents a real
-   Let's Encrypt certificate.
+Cloudflare cannot proxy game traffic, so `GAME_HOST` shows the real IP of your server.
 
-> Requires **Docker Compose v2.24+** (the file uses the `!reset` tag to drop the base port
-> publishing). Tip: to make a plain `docker compose up` use this stack, set
-> `COMPOSE_FILE=docker-compose.yml:docker-compose.traefik.yml` in `.env`.
+### Real player IPs
 
-### What the labels do
-
-| Router (label on `fxserver`) | Entrypoint | Purpose |
-| ---------------------------- | ---------- | ------- |
-| `txadmin` — HTTP, TLS, `Host()` rule | `websecure` (:443) | txAdmin panel over HTTPS → companion creates its DNS record |
-| `fivem-tcp` — TCP, `HostSNI` catch-all | `fivem-tcp` (:30120) | game TCP (connect/info endpoint + stream), raw L4 |
-| `fivem-udp` — UDP, no rule | `fivem-udp` (:30120/udp) | game UDP / ENet gameplay, raw L4 |
-
-Only the `txadmin` router has a `Host()` rule, so the companion creates **only** the panel's DNS
-record (proxied). The game routers have no hostname — that's why the game DNS record is manual and
-grey-cloud.
-
-### Optional `server.cfg` listing ConVars
-
-For the server browser to advertise your public game host (not the container IP), uncomment the
-**"Reverse proxy / server listing"** block in [`server-data/server.cfg`](server-data/server.cfg)
-and set your game host (`sv_listingHostOverride`, `sv_endpoints`, `sv_forceIndirectListing`,
-`sv_proxyIPRanges`).
-
-### Panel-only (keep the game port direct)
-
-If you only want the **txAdmin panel** behind Traefik/Cloudflare and prefer the game port published
-straight to the host (recommended when you need real player IPs), delete the three game-port pieces
-from `docker-compose.traefik.yml` — the `fivem-tcp` / `fivem-udp` entrypoints (in Traefik's
-`command`), their `30120` `ports:` lines on the `traefik` service, and the `traefik.tcp.*` /
-`traefik.udp.*` labels on `fxserver` — and change the `fxserver` port reset to republish just the
-game port directly (`!override` replaces the base list, so the txAdmin port stays Traefik-only):
+Traefik also forwards the game port, so the server sees Traefik's address for every player. This
+affects IP bans and rate limits. To publish the game port directly, remove these parts from
+`docker-compose.traefik.yml`: both `fivem-*` entry points, both `30120` ports of `traefik`, and all
+`traefik.tcp.*` and `traefik.udp.*` labels. Then replace `ports: !reset []` with:
 
 ```yaml
-  fxserver:
     ports: !override
-      - "${GAME_PORT:-30120}:30120/tcp"
-      - "${GAME_PORT:-30120}:30120/udp"
+      - "${GAME_PORT:-30120}:${GAME_PORT:-30120}/tcp"
+      - "${GAME_PORT:-30120}:${GAME_PORT:-30120}/udp"
 ```
 
-## Platform support
-
-The **same `docker compose up` works on Windows and Linux automatically** — Docker runs the
-container as Linux/amd64 either way. Requirement: an **x86_64 (amd64)** host, since FiveM's server
-is x86_64-only.
-
-| Host                                  | Status                 | Notes |
-| ------------------------------------- | ---------------------- | ----- |
-| **Linux** x86_64 (VPS/server)         | ✅ works (recommended)  | Native, fastest, most stable. |
-| **Windows** (x86_64) + Docker Desktop | ✅ works automatically  | `docker compose up` runs the amd64 Linux container in Docker's VM. |
-
-Nothing to configure on either — the `platform: linux/amd64` pin in `docker-compose.yml` handles it.
-
-## Useful commands
+## Commands
 
 ```bash
-docker compose up -d --build              # build + start (uses COMPOSE_PROFILES from .env)
-docker compose --profile mariadb up -d    # one-off: start with MariaDB regardless of .env
-docker compose -f docker-compose.yml -f docker-compose.traefik.yml up -d --build  # + Traefik & Cloudflare
-docker compose logs -f fxserver           # server logs
-docker compose ps                         # status
-docker compose down                       # stop (volumes/data preserved)
-docker compose down -v                    # stop + delete ALL data (DB + txData)
-docker compose up -d --build fxserver     # rebuild after changing FXSERVER_VERSION / BASE_IMAGE
+docker compose up -d --build                # start, or apply changes from .env
+docker compose logs -f fxserver             # log
+docker compose restart fxserver             # restart
+docker compose run --rm fxserver update     # newest framework version
+docker compose down                         # stop, data is kept
+docker compose down -v                      # stop and delete databases and txAdmin data
+```
+
+**With players online, stop the server in txAdmin first.** Only then do the frameworks save everyone.
+Docker stops it without that notice, and progress since the last automatic save can be lost.
+
+`down -v` does not delete `server-data`. The next start creates empty framework tables again.
+
+## Problems
+
+| Log message | Solution |
+| ----------- | -------- |
+| `No connection to the database` | Set `COMPOSE_PROFILES=mariadb`, or check `MYSQL_*`. MariaDB only reads its passwords when its volume is created. |
+| `cannot use the database` | The database volume is older than this setup. Open the bundled database with `docker compose exec mariadb sh -c 'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD"'` and enter the SQL from the log. The server then continues by itself. |
+| `No license key yet` | Set `CFX_LICENSE_KEY`, then `docker compose up -d`. |
+| `This image contains GTA V ...` | Run `docker compose up -d --build`. |
+| `Permission denied` on Linux | The server runs as the owner of `server-data`. Give the files back to that user: `sudo chown -R "$(id -u):$(id -g)" server-data` |
+
+## Development
+
+```
+docker/
+├── Dockerfile      image for one edition
+├── src/            install, update, and start logic (TypeScript)
+└── seccomp.json    Docker's default profile plus io_uring
+```
+
+Node runs the TypeScript files directly, there is no build step. With Node 24.2 or newer:
+
+```bash
+cd docker
+npm ci
+npm run typecheck
 ```
