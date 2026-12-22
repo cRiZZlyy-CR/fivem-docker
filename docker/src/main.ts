@@ -95,6 +95,18 @@ function serverEnvironment(settings: Settings, txData: string): NodeJS.ProcessEn
   };
 }
 
+/** The plain server also starts without a database, so problems are only reported. */
+async function createDatabase(settings: Settings): Promise<void> {
+  const database = new Database(settings.mysql);
+  try {
+    await database.wait();
+    await database.create();
+    log(`Database for your own resources: ${settings.mysql.name}`);
+  } catch (error) {
+    log(`WARNING: The server starts without a database. ${errorMessage(error)}`);
+  }
+}
+
 async function main(args: string[]): Promise<void> {
   const command = args[0] ?? "start";
   if (command !== "start" && command !== "update") {
@@ -119,6 +131,7 @@ async function main(args: string[]): Promise<void> {
   const instance = new Instance(settings, SERVER_DATA, database);
   if (command === "update") return instance.update();
 
+  if (settings.createDatabase) await createDatabase(settings);
   await instance.deploy();
   await warnIfUnreadable(shared);
   await instance.linkShared();

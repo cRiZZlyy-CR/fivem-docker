@@ -34,6 +34,8 @@ export interface Settings {
   instance: InstanceName;
   recipeUrl: string;
   needsDatabase: boolean;
+  /** Create a database for the user's own resources, although the plain server does not need one. */
+  createDatabase: boolean;
   licenseKey: string;
   gamePort: number;
   /** Name of the server in a new txAdmin. */
@@ -107,6 +109,7 @@ export function load(env: Environment): Settings {
     instance,
     recipeUrl: RECIPES[instance],
     needsDatabase: framework !== "none",
+    createDatabase: framework === "none" && env.CREATE_DATABASE === "true" && mysql.password !== "",
     licenseKey,
     gamePort,
     serverName: env.SERVER_NAME?.trim() || instance,
