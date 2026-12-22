@@ -6,7 +6,7 @@ import { text } from "node:stream/consumers";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { errorMessage, log, SetupError } from "./common.ts";
+import { errorMessage, hint, log, SetupError } from "./common.ts";
 import type { DatabaseSettings } from "./settings.ts";
 import type { SqlScript } from "./recipe.ts";
 
@@ -80,8 +80,11 @@ export class Database implements FrameworkDatabase {
         if (message.includes("Access denied") || Date.now() > deadline) {
           throw new SetupError(
             `No connection to the database at ${host}:${port}: ${message}\n` +
-              "Frameworks need MariaDB/MySQL. For the bundled one set COMPOSE_PROFILES=mariadb in .env, " +
-              "otherwise check MYSQL_HOST, MYSQL_USER, and MYSQL_PASSWORD.",
+              "Frameworks need MariaDB/MySQL. " +
+              hint(
+                "For the bundled one set COMPOSE_PROFILES=mariadb in .env, otherwise check MYSQL_HOST, MYSQL_USER, and MYSQL_PASSWORD.",
+                "Install the chart fivem-platform for the bundled one, otherwise check the database values of this server.",
+              ),
           );
         }
       }

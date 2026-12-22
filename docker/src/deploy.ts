@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { createLimiter, errorMessage, log, SetupError } from "./common.ts";
+import { createLimiter, errorMessage, hint, log, SetupError } from "./common.ts";
 import type { FrameworkDatabase } from "./database.ts";
 import { Downloads, type DownloadSource } from "./download.ts";
 import { parse, Runner, type SqlScript } from "./recipe.ts";
@@ -14,6 +14,7 @@ import type { Settings } from "./settings.ts";
 /** Resources of the user, shared by all instances. Never touched here. */
 export const SHARED = "[local]";
 
+const PLACEHOLDER = ".gitkeep";
 const STATE_FILE = ".deploy.json";
 const UPSTREAM_FOLDER = ".upstream";
 const CONFIG_VALUES = {
@@ -21,7 +22,7 @@ const CONFIG_VALUES = {
   dbConnectionString: "see docker.cfg",
   maxClients: "48",
   // Placed here because every official server.cfg has this line before the first resource starts.
-  serverEndpoints: "exec docker.cfg # ports, license key, and database from .env",
+  serverEndpoints: "exec docker.cfg # ports, license key, and database, written on every start",
   addPrincipalsMaster: "# add_principal identifier.fivem:0000000 group.admin",
 };
 
@@ -131,6 +132,23 @@ export class Instance {
     });
   }
 
+  /** Makes the instance load the user's own resources from server-data/resources/[local]. */
+  async linkShared(): Promise<void> {
+    const link = path.join(this.folder, "resources", SHARED);
+    const entry = await fs.lstat(link).catch(() => undefined);
+    if (entry && !entry.isDirectory()) return;
+    if (entry) {
+      // Older versions installed the placeholder folder of the official recipe here.
+      if ((await names(link)).some((name) => name !== PLACEHOLDER)) {
+        log(`WARNING: ${link} is a folder of its own, so the resources in ${path.join(this.data, "resources", SHARED)} do not start.`);
+        log("Move its content there, delete the folder, and start again.");
+        return;
+      }
+      await fs.rm(link, { recursive: true });
+    }
+    await fs.symlink(`../../resources/${SHARED}`, link);
+  }
+
   private async build(folder: string): Promise<Build> {
     const downloads = this.openDownloads();
     const runner = new Runner(folder, downloads);
@@ -146,6 +164,8 @@ export class Instance {
     if (!(await exists(config)) || !(await exists(path.join(folder, "resources")))) {
       throw new SetupError("The recipe did not create a server.cfg and a resources folder.");
     }
+    // The official recipe for the plain Legacy server has an empty one, which would block the user's folder.
+    await fs.rm(path.join(folder, "resources", SHARED), { recursive: true, force: true });
     const upstream = path.join(folder, UPSTREAM_FOLDER);
     await fs.mkdir(path.join(upstream, "sql"), { recursive: true });
     for (const name of await names(folder)) {
@@ -244,7 +264,7 @@ export class Instance {
       log(`Upstream changed these SQL files: ${changedSql.join(", ")}`);
       log(`SQL is never run again automatically. Compare them in ${path.join(this.folder, UPSTREAM_FOLDER, "sql")}.`);
     }
-    log("Restart the server to use the new version: docker compose restart fxserver");
+    log(`Restart the server to use the new version: ${hint("docker compose restart fxserver", `kubectl rollout restart statefulset/${this.settings.serverName}`)}`);
   }
 }
 

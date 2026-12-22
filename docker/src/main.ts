@@ -4,7 +4,7 @@ import { existsSync, lstatSync, readFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 
-import { errorMessage, log, SetupError } from "./common.ts";
+import { errorMessage, hint, log, SetupError } from "./common.ts";
 import { Database } from "./database.ts";
 import { Instance, SHARED } from "./deploy.ts";
 import { load, type Settings } from "./settings.ts";
@@ -63,7 +63,7 @@ async function warnIfUnreadable(shared: string): Promise<void> {
     for (const file of [shared, ...folders]) await fs.access(file, fs.constants.R_OK);
   } catch (error) {
     log(`WARNING: The server cannot read all of your own resources: ${errorMessage(error)}`);
-    log("Run this on the host: chmod -R a+rX server-data/resources");
+    log(hint("Run this on the host: chmod -R a+rX server-data/resources", "Run this in the pod: chmod -R a+rX /server-data/resources"));
   }
 }
 
@@ -71,12 +71,13 @@ async function link(file: string, target: string): Promise<void> {
   if (!lstatSync(file, { throwIfNoEntry: false })) await fs.symlink(target, file);
 }
 
-/** Returns the server build. Fails if .env and the built image do not match. */
+/** Returns the server build. Fails if the settings and the built image do not match. */
 function checkImage(settings: Settings): string {
   const [edition, build = "unknown"] = readFileSync(IMAGE_INFO, "utf8").trim().split(" ");
   if (edition !== settings.edition) {
     throw new SetupError(
-      `This image contains GTA V ${edition}, but GAME_EDITION is ${settings.edition}. Run: docker compose up -d --build`,
+      `This image contains GTA V ${edition}, but GAME_EDITION is ${settings.edition}. ` +
+        hint("Run: docker compose up -d --build", `Use an image that was built for ${settings.edition}.`),
     );
   }
   return build;
@@ -120,12 +121,15 @@ async function main(args: string[]): Promise<void> {
 
   await instance.deploy();
   await warnIfUnreadable(shared);
-  await link(path.join(folder, "resources", SHARED), `../../resources/${SHARED}`);
+  await instance.linkShared();
   await link(path.join(folder, "cache"), cache);
   txadmin.writeDockerCfg(folder, settings);
   txadmin.configure(txData, folder, settings);
   if (!txadmin.hasLicense(folder)) {
-    log("No license key yet: set CFX_LICENSE_KEY in .env (from https://portal.cfx.re) and run docker compose up -d");
+    log(
+      "No license key yet. Get one from https://portal.cfx.re, then " +
+        hint("set CFX_LICENSE_KEY in .env and run docker compose up -d", "set license.key for this server and run helm upgrade"),
+    );
   }
   process.chdir(folder);
   execute("/bin/bash", ["bash", RUN_SCRIPT], serverEnvironment(settings, txData));

@@ -36,6 +36,10 @@ export interface Settings {
   needsDatabase: boolean;
   licenseKey: string;
   gamePort: number;
+  /** Name of the server in a new txAdmin. */
+  serverName: string;
+  /** File with more lines for docker.cfg, for example from a Kubernetes ConfigMap. Empty if there is none. */
+  extraConfig: string;
   mysql: DatabaseSettings;
   mysqlUrl: string;
   postgresUrl: string;
@@ -105,6 +109,8 @@ export function load(env: Environment): Settings {
     needsDatabase: framework !== "none",
     licenseKey,
     gamePort,
+    serverName: env.SERVER_NAME?.trim() || instance,
+    extraConfig: env.EXTRA_CFG?.trim() ?? "",
     mysql,
     mysqlUrl: `${connectionUrl("mysql", mysql)}?charset=utf8mb4`,
     postgresUrl: connectionUrl("postgresql", postgres),
